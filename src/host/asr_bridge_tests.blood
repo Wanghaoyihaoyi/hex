@@ -95,6 +95,7 @@ test "asr bridge: null and unknown handles fail closed across all AsrHost ops" {
                 assert hex_host.AsrHost.submit_offline(h, 1, pcm) == 0
                 assert hex_host.AsrHost.submit_offline_timed(h, 1, pcm) == 0
                 assert hex_host.AsrHost.submit_stream_begin(h, 1) == 0
+                assert hex_host.AsrHost.submit_draft_window(h, 1, pcm) == 0
                 assert hex_host.AsrHost.submit_stream_feed(h, 1, pcm) == 0
                 assert hex_host.AsrHost.submit_stream_finalize(h, 1) == 0
                 assert hex_host.AsrHost.cancel_stream(h, 1) == 0

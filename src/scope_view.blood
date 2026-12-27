@@ -335,7 +335,7 @@ priv fn draw_scope_section(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: 
     if pm.live_preview {
         draw_seg_row(mut fb, mut tb, group_row_rect(c, 2, DS_ROW_H), ptr, "sun.max", "Rim", live_words_rim_labels(), anim.rim.x, clip, pal)
         if appearance_shows_words_note(pm) {
-            draw_card_note(mut fb, mut tb, c, clip, "Live Words requires Parakeet 0.6B (English) installed. Showing the waveform for now.", pal.label_tertiary)
+            draw_card_note(mut fb, mut tb, c, clip, "Select Qwen3 ASR or install Parakeet 0.6B (English) for Live Words. Showing the waveform for now.", pal.label_tertiary)
         }
         return
     }

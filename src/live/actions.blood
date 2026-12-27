@@ -554,7 +554,7 @@ priv fn sync_live_preview_mode(mut app: LiveRuntime) needs { hex_host.AsrHost, s
         app.machine.set_stream_mode(if allow { StreamMode.Authoritative } else { StreamMode.Off })
         return
     }
-    if app.models.active_streams {
+    if app.models.active_streams || app.models.windowed_draft() {
         let old_draft = app.models.take_draft_handle()
         if old_draft != 0 { host_asr_free(old_draft) }
     } else if app.models.active_handle != 0 && app.models.draft_handle == 0 && !app.models.draft_failed {
@@ -572,7 +572,7 @@ priv fn sync_live_preview_mode(mut app: LiveRuntime) needs { hex_host.AsrHost, s
     }
     let sh = app.models.stream_handle()
     let sh_ready = sh != 0 && host_asr_ready_state(sh) is .Ready
-    let sh_streams = !sh_ready || host_asr_get_caps(sh).supports_streaming
+    let sh_streams = app.models.windowed_draft() || !sh_ready || host_asr_get_caps(sh).supports_streaming
     let mode = resolve_live_words_mode(app.models.live_words_mode(), sh_ready, sh_streams)
     let avail = !(mode is .Off)
     if avail != app.settings.live_words_available {

@@ -141,7 +141,11 @@ priv fn enqueue_worker_job(
         return false
     }
     let (accepted, wake) = std.sync.Shared.with_mutex(w.state) { mut st =>
-        if !st.queue.enqueue_owned(move job) {
+        // Drafts are disposable. Never let stale snapshots accumulate behind inference
+        // or an authoritative pause chunk. A missed tick is retried with fresher audio.
+        if kind is .DraftWindow && (st.active_job_id != 0 || st.queue.pending_jobs() > 0) {
+            (false, false)
+        } else if !st.queue.enqueue_owned(move job) {
             (false, false)
         } else if st.waiter_parked {
             st.waiter_parked = false
@@ -170,6 +174,12 @@ pub fn AsrWorker.submit_offline_timed(w: AsrWorker, job_id: u64, pcm: [f32]) -> 
         return false
     }
     enqueue_worker_job(w, .OfflineTimed, job_id, pcm)
+}
+
+/// Request a partial from a non-streaming backend, without opening a native stream.
+pub fn AsrWorker.submit_draft_window(w: AsrWorker, job_id: u64, pcm: [f32]) -> bool needs { std.sys.Clock } {
+    if pcm.is_empty() || job_id == 0 { return false }
+    enqueue_worker_job(w, .DraftWindow, job_id, pcm)
 }
 
 /// Submits an asynchronous streaming-session begin job.

@@ -1,0 +1,155 @@
+namespace hex
+
+test "Qwen Live Words prefers the selected model over English, but never fakes native streaming" {
+    let path = "Qwen3-ASR-0.6B-Q8_0.gguf"
+    assert default_live_preview(false, path) && !default_live_preview(true, path)
+    let models = WarmModelPool.new(11, path, .Auto, "auto")
+    models.draft_handle = 22
+    assert models.windowed_draft() && !models.active_streams && !models.uses_separate_draft()
+    assert models.live_words_mode() is .DraftOnly && models.stream_handle() == 11
+    models.active_streams = true
+    assert !models.windowed_draft() && models.stream_handle() == 11
+    models.active_streams = false
+    models.active_family = .Cohere
+    assert models.uses_separate_draft() && models.stream_handle() == 22
+}
+
+test "Qwen rolling preview is bounded and follows the latest samples" {
+    assert qwen_draft_span(0, 10_239) is .None
+    assert qwen_draft_span(0, 10_240) is .Some(first) && first.start == 0 && first.end == 10_240
+    assert qwen_draft_span(10_240, 10_240) is .None
+    assert qwen_draft_span(10_240, 2) is .None
+    assert qwen_draft_span(150_000, 161_000) is .Some(last) && last.start == 81_000 && last.end == 161_000
+}
+
+test "Live Words replaces revised Chinese without spaces, supports a shorter suffix and clears" {
+    provide { ui.WindowHost } {
+        let cap = LiveCaptionState.new()
+        let phrase = "你好今天我们正在测试中文字幕和 GitHub"
+        cap.set_snapshot(0, phrase)
+        assert cap.words.len() == 2
+        assert cap.words[0].text == "你好今天我们正在测试中文" && cap.words[1].text == "字幕和 GitHub"
+        assert cap.words[1].x == cap.words[0].w
+        cap.set_snapshot(0, "中文实时字幕")
+        assert cap.words.len() == 1 && cap.words[0].text == "中文实时字幕"
+        cap.set_snapshot(0, "")
+        assert cap.words.len() == 0
+    }
+}
+
+/// Opt-in silent replay. Use a synthetic Mandarin WAV lasting at least six seconds.
+/// Feed the real worker in wall-clock time and compare release against the same
+/// backend with no preview. No microphone, system paste, or history writes.
+test "Qwen live model: Chinese updates before release and matches an offline control" {
+    provide { std.sys.Host, hex_host.AsrHost, ui.WindowHost } {
+        let model = env_or("BLOOD_HEX_TEST_QWEN", "")
+        if model.is_empty() { return }
+        let .Ok((pcm, _, _)) = read_wav_16k(env_or("BLOOD_HEX_TEST_QWEN_WAV", "")) else {
+            assert false
+            return
+        }
+        assert pcm.len() >= 96_000
+        let h = host_asr_load(model, true, 4)
+        assert h != 0
+        defer { host_asr_free(h) }
+        let pool = WarmModelPool.new(h, model, .Auto, "auto")
+        pool.active_family = model_family_from_meta(read_gguf_model_meta(model), model)
+        pool.active_streams = host_asr_get_caps(h).supports_streaming
+        assert pool.windowed_draft()
+        let audio = AudioPipeline.new()
+        let cap = LiveCaptionState.new()
+        let begin = host_now_ns()
+        let updates: u64 = 0
+        let first_ms: u64 = 0
+        let saw_chinese = false
+        while audio.captured_16k.len() < pcm.len() {
+            let elapsed = (host_now_ns() - begin) / NS_PER_MS
+            while audio.captured_16k.len() < elapsed * 16 && audio.captured_16k.len() < pcm.len() {
+                audio.captured_16k.push(pcm[audio.captured_16k.len()])
+            }
+            feed_qwen_draft(h, 1, mut audio)
+            while host_asr_poll(h) is .Some(ev) {
+                assert ev.kind is .StreamPartial && ev.job_id == 1
+                if ev.text != cap.raw_flat {
+                    cap.set_snapshot(0, ev.text)
+                    assert cap.words.len() > 0
+                    updates += 1
+                    if first_ms == 0 { first_ms = elapsed }
+                    if dst_is_cjk(std.text.scalar_at(ev.text, 0)) { saw_chinese = true }
+                }
+            }
+            host_sleep_ms(10)
+        }
+        eprintln("Qwen: first preview ${first_ms} ms, ${updates} updates")
+        assert saw_chinese && updates >= 2 && first_ms < pcm.len() / 16
+        host_asr_cancel_stream(h, 1)
+        let release = host_now_ns()
+        assert submit_padded_slice(h, 1, pcm.view_of())
+        let actual = ""
+        while host_now_ns() < release + 15_000 * NS_PER_MS {
+            if host_asr_poll(h) is .Some(ev) {
+                if ev.kind is .StreamPartial { continue }
+                assert ev.kind is .OfflineFinal && ev.job_id == 1
+                actual = ev.text.clone()
+                break
+            }
+            host_sleep_ms(4)
+        }
+        assert !actual.is_empty()
+        eprintln("Qwen final in ${(host_now_ns() - release) / NS_PER_MS} ms")
+        assert submit_padded_slice(h, 2, pcm.view_of())
+        let deadline = host_now_ns() + 15_000 * NS_PER_MS
+        while host_now_ns() < deadline {
+            if host_asr_poll(h) is .Some(ev) {
+                assert ev.kind is .OfflineFinal && ev.job_id == 2 && ev.text == actual
+                return
+            }
+            host_sleep_ms(4)
+        }
+        assert false
+    }
+}
+
+test "Qwen HUD accepts only the current draft while held and never pastes it" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupHost, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-qwen-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = lapi_new_live_app(mut db, tmp.path())
+        app.machine = DictationMachine.new(DictationConfig.default())
+        app.models = WarmModelPool.new(99, "Qwen3-ASR-0.6B-Q8_0.gguf", .Auto, "auto")
+        app.settings.hud_visible = true
+        app.settings.live_preview = false
+        sync_live_preview_mode(mut app)
+        assert !app.machine.cfg.streaming_enabled
+        app.settings.live_preview = true
+        sync_live_preview_mode(mut app)
+        assert app.settings.live_words_available && app.machine.cfg.draft_stream_only
+        let _ = app.machine.step(.StartRequested { is_tap_mode: true, app_bundle: "test", t_ns: 1 })
+        let _ = app.machine.step(.AudioLevel { peak: 0.3, rms: 0.12, speech: true, quiet: false, sample_count: 16_000, t_ns: 1000 * NS_PER_MS })
+        let pb = pb_memory("initial")
+        let evs: Vec<Event> = []
+        let queue = asr_poller_memory([
+            HostAsrEvent { job_id: 0, kind: .StreamPartial, elapsed_us: 0, ready_to_poll_us: 0, text: "stale" },
+            HostAsrEvent { job_id: 1, kind: .StreamPartial, elapsed_us: 0, ready_to_poll_us: 0, text: "你好世界" },
+        ])
+        drain_asr_events_with(mut app, 1100 * NS_PER_MS, mut evs, mut db, mut queue)
+        assert evs.len() == 1
+        live_step_events_with(mut app, move evs, .Authorized, 1100 * NS_PER_MS, mut db, mut pb)
+        assert app.hud.mode is .Listening && app.hud.text == "你好世界"
+        assert pb.mem.pastes.len() == 0 && app.pending_paste is .None
+        let _ = app.machine.step(.StopRequested { t_ns: 1200 * NS_PER_MS })
+        let late: Vec<Event> = []
+        let late_q = asr_poller_memory([HostAsrEvent { job_id: 1, kind: .StreamPartial, elapsed_us: 0, ready_to_poll_us: 0, text: "late" }])
+        drain_asr_events_with(mut app, 1201 * NS_PER_MS, mut late, mut db, mut late_q)
+        assert late.len() == 0
+        let cmds = app.machine.step(.Tick { t_ns: 1800 * NS_PER_MS })
+        let offline = false
+        for cmd in cmds {
+            if cmd is .RunOffline { offline = true }
+            assert !(cmd is .FinishStream)
+        }
+        assert offline
+    }
+}

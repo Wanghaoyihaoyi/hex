@@ -222,6 +222,10 @@ priv fn host_asr_submit_stream_begin(handle: u64, job_id: u64) -> bool needs { h
     handle != 0 && hex_host.AsrHost.submit_stream_begin(handle, job_id) == 1
 }
 
+priv fn host_asr_submit_draft_window(handle: u64, job_id: u64, pcm: [f32]) -> bool needs { hex_host.AsrHost } {
+    handle != 0 && hex_host.AsrHost.submit_draft_window(handle, job_id, pcm) == 1
+}
+
 priv fn host_asr_submit_stream_feed(handle: u64, job_id: u64, pcm: [f32]) -> bool needs { hex_host.AsrHost } {
     handle != 0 && hex_host.AsrHost.submit_stream_feed(handle, job_id, pcm) == 1
 }

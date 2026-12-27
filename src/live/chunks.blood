@@ -108,6 +108,8 @@ priv fn live_tick_pauses(mut app: LiveRuntime, asr: u64, now_ns: u64, mut follow
         now_ns,
         mut followups,
     )
+    // A rolling draft has no stream to restart or prefix to stitch across seals.
+    if app.models.windowed_draft() { return }
     if !sealed || !live_single_draft(app.machine.cfg, app.models) || app.models.stream_handle() != asr { return }
     let n = app.chunks.spans.len()
     if n == 0 || !app.machine.stream_started { return }
@@ -247,7 +249,7 @@ priv fn live_offline_final(mut app: LiveRuntime, text: str, job_id: u64, chunk_m
     let pend = if psp.end <= cap.len() { psp.end } else { cap.len() }
     let piece = if psp.start < pend { filter_quiet_hallucination(cap[psp.start..pend], text) } else { text.clone() }
     app.chunks.parts.push(piece)
-    if app.pauses.recording && app.pauses.gen == job_id && live_single_draft(app.machine.cfg, app.models) {
+    if app.pauses.recording && app.pauses.gen == job_id && !app.models.windowed_draft() && live_single_draft(app.machine.cfg, app.models) {
         app.pauses.draft_prefix = join_chunk_transcripts(app.chunks.parts.view_of())
     }
     if app.chunks.parts.len() < app.chunks.next_idx {

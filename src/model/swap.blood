@@ -33,7 +33,7 @@ pub struct WarmModelPool {
     priv last_error: str = ""
 
     /// Optional background Parakeet streaming draft handle used when `live_preview` is ON
-    /// alongside a non-streaming authority model (e.g. Cohere Transcribe 2.0 or Qwen3-ASR).
+    /// alongside a non-streaming authority model (e.g. Cohere Transcribe 2.0).
     priv draft_handle: u64 = 0
     priv draft_path: str = ""
     priv draft_ready: bool = false
@@ -137,11 +137,18 @@ pub fn WarmModelPool.clear_staging(mut m: WarmModelPool) -> u64 {
     h
 }
 
+/// Qwen GGUFs without a native stream can still draft on the final worker.
+/// Keep this distinct from active_streams: a window is never authoritative.
+@budget(max_heap_allocs: 0)
+pub fn WarmModelPool.windowed_draft(m: WarmModelPool) -> bool {
+    m.active_handle != 0 && !m.active_streams && m.active_family is .Qwen3
+}
+
 /// The worker queues load before begin/feed and coalesces pending audio in order.
 /// Accept the first take while it warms. Readiness is a status, not a routing gate.
 @budget(max_heap_allocs: 0)
 pub fn WarmModelPool.stream_handle(m: WarmModelPool) -> u64 {
-    if m.active_streams { return m.active_handle }
+    if m.active_streams || m.windowed_draft() { return m.active_handle }
     m.draft_handle
 }
 
@@ -154,7 +161,7 @@ pub fn WarmModelPool.live_words_mode(m: WarmModelPool) -> StreamMode {
 /// offline pause-chunk pre-decoding while the user speaks.
 @budget(max_heap_allocs: 0)
 pub fn WarmModelPool.uses_separate_draft(m: WarmModelPool) -> bool {
-    !m.active_streams && m.draft_handle != 0
+    !m.active_streams && !m.windowed_draft() && m.draft_handle != 0
 }
 
 pub fn WarmModelPool.take_draft_handle(mut m: WarmModelPool) -> u64 {

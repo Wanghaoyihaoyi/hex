@@ -329,6 +329,7 @@ priv fn slot_submit(handle: u64, kind: hex_asr.AsrJobKind, job_id: u64, pcm: [f3
     let ok = std.sync.Shared.with_mutex(sh) { mut s =>
         let .Some(w) = s.worker else { return false }
         let accepted = match kind {
+            .DraftWindow => w.submit_draft_window(job_id, pcm)
             .Offline => w.submit_offline(job_id, pcm)
             .OfflineTimed => w.submit_offline_timed(job_id, pcm)
             .StreamBegin => w.submit_stream_begin(job_id)
@@ -547,6 +548,12 @@ pub fn asr_export_submit_offline(handle: u64, job_id: u64, pcm: [f32]) -> u64 {
 pub fn asr_export_submit_offline_timed(handle: u64, job_id: u64, pcm: [f32]) -> u64 {
     if handle == 0 || pcm.is_empty() || pcm.len() > hex_asr.MAX_SYNC_PCM_SAMPLES { return 0 }
     provide { std.sys.Clock.Live, AsrShim, AsrEngineLive } { slot_submit(handle, .OfflineTimed, job_id, pcm) }
+}
+
+@export("hex_asr_submit_draft_window")
+pub fn asr_export_submit_draft_window(handle: u64, job_id: u64, pcm: [f32]) -> u64 {
+    if handle == 0 || pcm.is_empty() || pcm.len() > hex_asr.MAX_SYNC_PCM_SAMPLES { return 0 }
+    provide { std.sys.Clock.Live, AsrShim, AsrEngineLive } { slot_submit(handle, .DraftWindow, job_id, pcm) }
 }
 
 @export("hex_asr_submit_stream_begin")

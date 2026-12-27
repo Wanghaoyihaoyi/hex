@@ -640,13 +640,15 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 if stream_asr != 0 {
                     let vocabulary = asr_vocabulary(app.machine.replacements.view_of(), app.settings.screen_vocab_enabled)
                     let _ = host_asr_set_vocabulary(stream_asr, vocabulary)
-                    if !host_asr_submit_stream_begin(stream_asr, gen) {
+                    if !app.models.windowed_draft() && !host_asr_submit_stream_begin(stream_asr, gen) {
                         followups.push(Event.StreamFinished { gen, text: "", ok: false, t_ns: now_ns })
                     }
                 }
             }
             Command.FeedStream { gen } => {
-                if stream_asr != 0 && !feed_unsent_audio(stream_asr, gen, mut app.audio) {
+                if app.models.windowed_draft() {
+                    feed_qwen_draft(stream_asr, gen, mut app.audio)
+                } else if stream_asr != 0 && !feed_unsent_audio(stream_asr, gen, mut app.audio) {
                     followups.push(Event.StreamFinished { gen, text: "", ok: false, t_ns: now_ns })
                 }
             }

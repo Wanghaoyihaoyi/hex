@@ -553,7 +553,7 @@ pub fn DictationMachine.step_until_transcript(mut m: DictationMachine, ev: Event
                     m.spec_resume_samples = 0
                     m.quiet_samples += sample_count
                     let held_ok = m.is_tap_mode || (t_ns >= m.started_ns + m.cfg.min_hold_ms.to_u64() * NS_PER_MS)
-                    if m.cfg.speculative_silence_ms > 0 && held_ok && m.stream_started &&
+                    if m.cfg.speculative_silence_ms > 0 && held_ok && m.stream_started && !m.cfg.draft_stream_only &&
                        !m.speculative_in_flight && !m.speculative_ready &&
                        m.quiet_samples >= hex_dsp.ms_to_samples(m.cfg.speculative_silence_ms) {
                         m.speculative_in_flight = true

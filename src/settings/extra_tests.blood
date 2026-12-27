@@ -355,7 +355,7 @@ test "Live Words falls back to waveform and reserves Appearance note when stream
     let psc = DotScope.new(ScopeTuning.default())
     draw_scope_section(mut fb, mut tb, st, snap, CompanionAnim.at_rest(snap, .Closed), psc, DS_HEADER_H, ui.Rect.new(0.0, 0.0, DS_WINDOW_W, DS_WINDOW_H), Palette.dark())
     let drawn = std.text.from_utf8(tb) ?? ""
-    assert drawn.contains("Live Words requires Parakeet 0.6B (English) installed. Showing the waveform for now.")
+    assert drawn.contains("Select Qwen3 ASR or install Parakeet 0.6B (English) for Live Words. Showing the waveform for now.")
 }
 
 test "Setup card shows Import from Hex 3 and status note only when cached source exists" {

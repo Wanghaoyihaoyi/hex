@@ -27,11 +27,14 @@ pub enum AsrJobKind {
     StreamFeed
     StreamFinalize
     OfflineTimed
+    /// Self-contained rolling PCM snapshot. Cancellable as a stream, never a final.
+    DraftWindow
 }
 
-/// Returns `true` for streaming jobs (`StreamBegin`, `StreamFeed`, `StreamFinalize`).
+/// True for jobs retired by stream-only cancellation, including offline drafts.
 pub fn AsrJobKind.is_stream(k: AsrJobKind) -> bool {
     match k {
+        .DraftWindow => true
         .StreamBegin => true
         .StreamFeed => true
         .StreamFinalize => true
@@ -47,6 +50,7 @@ pub fn AsrJobKind.label(k: AsrJobKind) -> str {
         .LoadModel => "load_model"
         .Offline => "offline"
         .OfflineTimed => "offline_timed"
+        .DraftWindow => "draft_window"
         .StreamBegin => "begin"
         .StreamFeed => "feed"
         .StreamFinalize => "finalize"

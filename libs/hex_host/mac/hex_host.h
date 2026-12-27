@@ -48,6 +48,7 @@ uint64_t hex_asr_stream_reset(uint64_t handle);
 uint64_t hex_asr_submit_offline(uint64_t handle, uint64_t job_id, const float *pcm, uint64_t n_samples);
 uint64_t hex_asr_submit_offline_timed(uint64_t handle, uint64_t job_id, const float *pcm, uint64_t n_samples);
 uint64_t hex_asr_submit_stream_begin(uint64_t handle, uint64_t job_id);
+uint64_t hex_asr_submit_draft_window(uint64_t handle, uint64_t job_id, const float *pcm, uint64_t n_samples);
 uint64_t hex_asr_submit_stream_feed(uint64_t handle, uint64_t job_id, const float *pcm, uint64_t n_samples);
 uint64_t hex_asr_submit_stream_finalize(uint64_t handle, uint64_t job_id);
 uint64_t hex_asr_cancel_stream(uint64_t handle, uint64_t job_id);

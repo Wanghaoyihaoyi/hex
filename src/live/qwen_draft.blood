@@ -1,0 +1,54 @@
+/// Local Live Words on non-streaming Qwen backends. The original capture stays
+/// intact for pause sealing and release. Only the preview uses a rolling window.
+namespace hex
+
+priv const QWEN_DRAFT_STEP: u64 = 10_240
+priv const QWEN_DRAFT_WINDOW: u64 = 80_000
+
+@budget(max_heap_allocs: 0)
+priv fn qwen_draft_span(cursor: u64, end: u64) -> Option<AudioChunkSpan> {
+    if end <= cursor || end - cursor < QWEN_DRAFT_STEP { return .None }
+    let start = if end > QWEN_DRAFT_WINDOW { end - QWEN_DRAFT_WINDOW } else { 0u64 }
+    .Some(AudioChunkSpan { start, end })
+}
+
+priv fn feed_qwen_draft(asr: u64, gen: u64, mut audio: AudioPipeline) needs { hex_host.AsrHost } {
+    let .Some(span) = qwen_draft_span(audio.stream_cursor, audio.captured_16k.len()) else { return }
+    // Advance even on a busy worker so we do not resubmit a large buffer every frame.
+    audio.stream_cursor = span.end
+    let pcm = audio.captured_16k.view_of()[span.start..span.end]
+    if audio_has_speech(pcm) {
+        let _ = host_asr_submit_draft_window(asr, gen, pcm)
+    }
+}
+
+/// A snapshot can correct earlier characters, shrink, or drop its left edge.
+/// Keep the conveyor, but replace its runs. Never insert spaces between Han
+/// characters. Small UTF-8 runs fit within the renderer's 500 pt glyph boxes.
+pub fn LiveCaptionState.set_snapshot(mut st: LiveCaptionState, panel_handle: u64, text: str) needs { ui.WindowHost } {
+    if text == st.raw_flat { return }
+    let flat = flatten_single_line(text)
+    if flat == st.raw_flat { return }
+    if flat.is_empty() {
+        st.clear()
+        return
+    }
+    let words: Vec<LiveWord> = []
+    let start: u64 = 0
+    while start < flat.len() {
+        let end = start
+        for _ in 0..12 {
+            if end >= flat.len() { break }
+            let d = std.text.decode_char(flat, end)
+            if d.len == 0 { return }
+            end += d.len
+        }
+        let run = flat[start..end].clone()
+        let width = measure_live_str(panel_handle, run)
+        words.push(LiveWord { text: move run, w: width, ingress_t: 1.0 })
+        start = end
+    }
+    relayout_live_words(mut words, 0.0, 0, mut st.total_w)
+    st.words = move words
+    st.raw_flat = move flat
+}

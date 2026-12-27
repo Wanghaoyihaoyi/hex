@@ -720,3 +720,33 @@ test "worker: parked idle worker wakes on submit and exits cleanly on close" {
         AsrWorker.close(move w2)
     }
 }
+
+test "worker: draft windows skip busy inference and cancel independently of the final" {
+    let st = std.sync.Shared.new_mutex(new_fake_state())
+    let gates = std.sync.Shared.new(new_fake_gates())
+    defer release_fake_state(move st)
+    defer release_fake_gates(move gates)
+    std.sync.Shared.with_mutex(st) { mut f => f.caps.supports_streaming = false }
+    provide { std.sys.Host, std.sys.Threads.Live, FakeEngine(st.share(), gates.share()) } {
+        let .Ok(w) = open_fake_worker(st, gates, ModelConfig { path: "qwen.gguf" }, false) else {
+            assert false
+            return
+        }
+        assert !w.submit_draft_window(0, [0.1f32])
+        assert !w.submit_draft_window(1, [])
+        gates.with { g => g.block_transcribe.store(true, .Release) }
+        assert w.submit_draft_window(1, [0.1f32])
+        assert gates.with { g => g.transcribe_entered.acquire_timeout(1, std.time.seconds(5)) }
+        assert !w.submit_draft_window(1, [0.2f32])
+        assert w.queued_pcm_bytes() == 0
+        w.cancel_stream(1)
+        assert w.submit_offline(1, [0.2f32, 0.3f32])
+        gates.with { g => g.transcribe_release.release(1) }
+        let final_result = wait_poll(w, gates)
+        assert final_result is .Some(r) && r.kind == .OfflineFinal && r.text == "off:2"
+        assert w.submit_draft_window(2, [0.4f32])
+        let partial = wait_poll(w, gates)
+        assert partial is .Some(p) && p.kind == .StreamPartial && p.text == "off:1"
+        AsrWorker.close(move w)
+    }
+}

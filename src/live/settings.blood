@@ -159,9 +159,9 @@ priv fn load_live_words_rim(mut db: bsqlite.Database) -> LiveWordsRim needs { st
 }
 
 /// Default `live_preview` when unset in SQLite: on for a fresh install (before a model is
-/// downloaded) and for streaming-capable models; off for `--no-model` or offline-only models.
+/// downloaded) and for native streams or Qwen rolling previews; off for `--no-model` or offline-only models.
 priv fn default_live_preview(no_model: bool, model_path: str) -> bool {
-    !no_model && (model_path.len() == 0 || model_name_streams(model_path))
+    !no_model && (model_path.len() == 0 || model_name_streams(model_path) || model_family_from_name(model_path) is .Qwen3)
 }
 
 /// Same as `default_live_preview`, consulting GGUF `stt.capability.streaming` when `model_path`
@@ -170,7 +170,7 @@ priv fn default_live_preview_for_file(no_model: bool, model_path: str) -> bool n
     if no_model { return false }
     if model_path.len() == 0 { return true }
     let meta = read_gguf_model_meta(model_path)
-    model_streams_from_meta(meta, model_path)
+    model_streams_from_meta(meta, model_path) || model_family_from_meta(meta, model_path) is .Qwen3
 }
 
 priv fn load_hud_height(mut db: bsqlite.Database) -> f32 needs { std.sys.Fs } {
