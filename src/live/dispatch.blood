@@ -558,6 +558,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
     let cancel_app = if cancel_partial.len() > 0 { app.machine.target_app.clone() } else { "" }
     let cancel_started = if cancel_partial.len() > 0 { app.machine.started_ns } else { 0u64 }
     let pending: Option<PendingTranscript> = .None
+    if app.polish.pending is .Some && (event is .OfflineFinished || event is .StreamFinished) { return }
     let cmds = app.machine.step_until_transcript(event, mut pending)
     if cancel_partial.len() > 0 { labs_record_cancelled_if_enabled(mut app, cancel_partial, cancel_app, cancel_started, now_ns, mut db) }
     if app.settings.stop_phrase_enabled && !app.settings.stop_detector.fired && is_hands_free_recording(app) {
@@ -570,6 +571,9 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 arm_stop_phrase_finish(mut app, now_ns, mut followups)
             }
         }
+    }
+    if app.polish.pending is .Some {
+        poll_chinese_polish(mut app, event is .Tick, now_ns, mut cmds)
     }
     if pending is .Some(p) {
         let prepare_ns = host_now_ns()
@@ -589,7 +593,9 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 followups.push(Event.ErrorOccurred { message: "Undo failed", t_ns: now_ns })
             }
         }
-        app.machine.commit_transcript(p, action, mut cmds)
+        if !start_chinese_polish(mut app, p, action, now_ns) {
+            app.machine.commit_transcript(p, action, mut cmds)
+        }
         app.hud.paste_prepare_us = (host_now_ns() - prepare_ns) / 1000
     }
     let asr = app.models.active_handle
@@ -618,6 +624,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 app.hud.handoff = ResultHandoff {}
                 let ax_m = (if app.settings.ax_continuation_enabled { 1u32 } else { 0u32 }) | (if app.settings.screen_vocab_enabled { 2u32 } else { 0u32 })
                 if ax_m != 0 { host_ax_caret_prefetch(ax_m) }
+                if app.settings.labs.chinese_polish && app.settings.cleanup_enabled { app.polish.warm(now_ns) }
                 if app.settings.cleanup_enabled && cleanup_model_download_supported() { let _ = host_cleanup_warm_v3() }
                 refresh_dictation_target_url(mut app)
                 app.auto_submit.cancel()

@@ -24,6 +24,7 @@ priv struct LabsLayout {
     r_sig_same: i64
     r_clip_text: i64
     r_filler: u64
+    r_polish: u64
     r_tech: u64
     r_period: u64
     r_sig: u64
@@ -64,6 +65,8 @@ priv fn lv_layout_for(w_pt: f32, scroll_y: f32, snap: SettingsSnap, show_hide_me
     }
     let r_filler = n2
     n2 += 1
+    let r_polish = n2
+    if std.os.macos() { n2 += 1 }
     let r_tech = n2
     n2 += 1
     let r_period = n2
@@ -93,7 +96,7 @@ priv fn lv_layout_for(w_pt: f32, scroll_y: f32, snap: SettingsSnap, show_hide_me
     LabsLayout {
         col_x, col_w, c1, c2, c3, bottom,
         r_unload_min, r_hide_menu_bar, r_stop_phrase, r_sig_text, r_sig_same, r_clip_text,
-        r_filler, r_tech, r_period, r_sig, r_clip,
+        r_filler, r_polish, r_tech, r_period, r_sig, r_clip,
     }
 }
 
@@ -217,6 +220,7 @@ priv fn labs_pane_click(mut st: HistoryUiState, snap: SettingsSnap, x: f32, y: f
         if rect_contains(lv_stop_btn_rect(row, st.stop_phrase_text), x, y) { return .Some(.CycleStopPhrase) }
     }
     if lv_row_hit_toggle(group_row_rect(lay.c2, lay.r_filler, lv_row_h), x, y) { return .Some(.ToggleFillerWords) }
+    if std.os.macos() && lv_row_hit_toggle(group_row_rect(lay.c2, lay.r_polish, lv_row_h), x, y) { return .Some(.ToggleChinesePolish) }
     if lv_row_hit_toggle(group_row_rect(lay.c2, lay.r_tech, lv_row_h), x, y) { return .Some(.ToggleTechWords) }
     if lv_row_hit_toggle(group_row_rect(lay.c2, lay.r_period, lv_row_h), x, y) { return .Some(.ToggleStripTrailingPeriod) }
     if lv_row_hit_toggle(group_row_rect(lay.c2, lay.r_sig, lv_row_h), x, y) { return .Some(.ToggleSignature) }
@@ -372,6 +376,9 @@ priv fn draw_labs_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hist
         }
     }
     lv_draw_toggle(mut fb, mut tb, lay.c2, lay.r_filler, clip, "text.badge.minus", "Remove filler words", "Strip standalone um, uh, er, ah, and hmm", l.filler_words_enabled, ptr, pal)
+    if std.os.macos() {
+        lv_draw_toggle(mut fb, mut tb, lay.c2, lay.r_polish, clip, "text.alignleft", "Chinese AI polish · 中文润色", "Edit Chinese before pasting with the optional local MLX worker", l.chinese_polish, ptr, pal)
+    }
     lv_draw_toggle(mut fb, mut tb, lay.c2, lay.r_tech, clip, "chevron.left.forwardslash.chevron.right", "Tech word casing", "Normalize GitHub, macOS, TypeScript, SQLite, JSON, and more", l.tech_words_enabled, ptr, pal)
     lv_draw_toggle(mut fb, mut tb, lay.c2, lay.r_period, clip, "text.cursor", "Strip trailing period", "Drop a lone period on single-sentence dictations", l.strip_trailing_period, ptr, pal)
     lv_draw_toggle(mut fb, mut tb, lay.c2, lay.r_sig, clip, "signature", "Append signature", "Add a short closing line to the end of each dictation", l.signature_enabled, ptr, pal)

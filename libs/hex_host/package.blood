@@ -155,6 +155,7 @@ Package {
                 "mac/hotkey_mac.m",
                 "mac/paste_mac.m",
                 "mac/status_mac.m",
+                "mac/polish_mac.m",
                 "mac/cleanup_mac.m",
                 "mac/playback_mac.m",
                 "mac/tap_mac.m",

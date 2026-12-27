@@ -135,7 +135,7 @@ test "shortcuts sheet generated from single table, opens on Cmd+/, filters, and 
 }
 test "labs key spec table is complete, unique, and round-trips through get/set and JSON" {
     let specs = labs_key_specs()
-    assert specs.len() == 23
+    assert specs.len() == 24
     for i in 0..specs.len() {
         for j in (i + 1)..specs.len() {
             assert specs[i].key != specs[j].key

@@ -707,3 +707,24 @@ priv fn host_cleanup_close(handle: u64) needs { hex_host.CleanupHost } {
 priv fn host_cleanup_last_error() -> str needs { hex_host.CleanupHost } {
     hex_host.cleanup_last_error()
 }
+
+priv fn host_polish_open() -> u64 needs { hex_host.CleanupHost } {
+    hex_host.CleanupHost.polish_open()
+}
+
+priv fn host_polish_submit(h: u64, text: str) -> bool needs { hex_host.CleanupHost } {
+    h != 0 && hex_host.CleanupHost.polish_submit(h, text) == 1
+}
+
+/// None = pending. Empty = failed or malformed, discard the connection.
+priv fn host_polish_poll(h: u64) -> Option<str> needs { hex_host.CleanupHost } {
+    provide { Arena } {
+        let buf: [u8] = std.slice.new<u8>(2048, 0u8)
+        let n = hex_host.CleanupHost.polish_poll(h, mut buf)
+        if n == 0 { .None } else { .Some(hex_host.slice_to_str_exact(buf, n) ?? "") }
+    }
+}
+
+priv fn host_polish_close(h: u64) needs { hex_host.CleanupHost } {
+    if h != 0 { let _ = hex_host.CleanupHost.polish_close(h) }
+}

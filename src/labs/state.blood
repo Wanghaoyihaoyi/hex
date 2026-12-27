@@ -23,6 +23,7 @@ priv struct LabsSettings {
 
     spoken_formatting_enabled: bool = false
     filler_words_enabled: bool = false
+    chinese_polish: bool = false
     tech_words_enabled: bool = false
     strip_trailing_period: bool = false
     signature_enabled: bool = false
@@ -74,6 +75,7 @@ priv enum LabsAction {
     ToggleStopPhrase
     CycleStopPhrase
     ToggleFillerWords
+    ToggleChinesePolish
     ToggleTechWords
     ToggleStripTrailingPeriod
     ToggleSignature
@@ -191,6 +193,7 @@ priv fn labs_key_specs() -> Vec<LabsKeySpec> {
         LabsKeySpec { key: "unload_idle_minutes", kind: LabsKeyKind.U32, default_val: "15" },
         LabsKeySpec { key: "spoken_formatting_enabled", kind: LabsKeyKind.Bool, default_val: "0" },
         LabsKeySpec { key: "filler_words_enabled", kind: LabsKeyKind.Bool, default_val: "0" },
+        LabsKeySpec { key: "chinese_polish", kind: LabsKeyKind.Bool, default_val: "0" },
         LabsKeySpec { key: "tech_words_enabled", kind: LabsKeyKind.Bool, default_val: "0" },
         LabsKeySpec { key: "strip_trailing_period", kind: LabsKeyKind.Bool, default_val: "0" },
         LabsKeySpec { key: "signature_enabled", kind: LabsKeyKind.Bool, default_val: "0" },
@@ -229,6 +232,7 @@ priv fn labs_get_setting(l: LabsSettings, t: LabsTexts, key: str) -> Option<str>
     if key == "unload_idle_minutes" { return .Some("${l.unload_idle_minutes}") }
     if key == "spoken_formatting_enabled" { return .Some(labs_bool_str(l.spoken_formatting_enabled)) }
     if key == "filler_words_enabled" { return .Some(labs_bool_str(l.filler_words_enabled)) }
+    if key == "chinese_polish" { return .Some(labs_bool_str(l.chinese_polish)) }
     if key == "tech_words_enabled" { return .Some(labs_bool_str(l.tech_words_enabled)) }
     if key == "strip_trailing_period" { return .Some(labs_bool_str(l.strip_trailing_period)) }
     if key == "signature_enabled" { return .Some(labs_bool_str(l.signature_enabled)) }
@@ -289,6 +293,10 @@ priv fn labs_set_setting(mut l: LabsSettings, mut t: LabsTexts, key: str, canon:
     }
     if key == "filler_words_enabled" {
         l.filler_words_enabled = b
+        return true
+    }
+    if key == "chinese_polish" {
+        l.chinese_polish = b
         return true
     }
     if key == "tech_words_enabled" {

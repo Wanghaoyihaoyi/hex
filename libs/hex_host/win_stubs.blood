@@ -62,6 +62,22 @@ pub fn win_cleanup_poll_v3(
 pub fn win_cleanup_cancel_v3(_job_handle: u64) -> u64 { 1 }
 
 @target(os: "windows")
+@export("hex_mac_polish_open")
+pub fn win_polish_open() -> u64 { 0 }
+
+@target(os: "windows")
+@export("hex_mac_polish_submit")
+pub fn win_polish_submit(_h: u64, _text: [u8]) -> u64 { 0 }
+
+@target(os: "windows")
+@export("hex_mac_polish_poll")
+pub fn win_polish_poll(_h: u64, mut _out: [u8]) -> u64 { 0 }
+
+@target(os: "windows")
+@export("hex_mac_polish_close")
+pub fn win_polish_close(_h: u64) -> u64 { 0 }
+
+@target(os: "windows")
 @export("hex_mac_cleanup_warm_v3")
 pub fn win_cleanup_warm_v3() -> u64 { 0 }
 

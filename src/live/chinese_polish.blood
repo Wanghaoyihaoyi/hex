@@ -1,0 +1,101 @@
+/// Optional editing of a single finished dictation. No partial, command, meeting
+/// or model response is ever routed through voice command matching here.
+namespace hex
+
+priv struct PendingPolish {
+    gen: u64
+    started_ns: u64
+    deadline_ns: u64
+    original: PendingTranscript
+}
+
+pub struct ChinesePolish {
+    priv handle: u64 = 0
+    priv last_ns: u64 = 0
+    priv pending: Option<PendingPolish> = Option<PendingPolish>.None
+}
+
+pub fn ChinesePolish.close(mut s: ChinesePolish) needs { hex_host.CleanupHost } {
+    host_polish_close(s.handle)
+    s.handle = 0
+    s.pending = .None
+}
+
+pub fn ChinesePolish.warm(mut s: ChinesePolish, now_ns: u64) needs { hex_host.CleanupHost } {
+    if s.handle == 0 { s.handle = host_polish_open() }
+    s.last_ns = now_ns
+}
+
+pub fn ChinesePolish.idle(mut s: ChinesePolish, enabled: bool, now_ns: u64) needs { hex_host.CleanupHost } {
+    if s.handle != 0 && s.pending is .None && (!enabled || now_ns > s.last_ns + 300_000 * NS_PER_MS) {
+        s.close()
+    }
+}
+
+priv fn polish_chinese_text(text: str, lang: str) -> bool {
+    if text.is_empty() || text.len() > 1024 || text.contains("\n") || text.contains("\r") { return false }
+    let l = std.text.lower(lang)
+    if !l.is_empty() && l != "auto" && l != "zh" && !l.starts_with("zh-") && !l.starts_with("zh_") { return false }
+    let han = false
+    let i: u64 = 0
+    while i < text.len() {
+        let cp = std.text.scalar_at(text, i)
+        if dst_is_cjk(cp) {
+            if !cleanup_is_cjk(cp) { return false }
+            han = true
+        }
+        let d = std.text.decode_char(text, i)
+        if d.len == 0 { return false }
+        i += d.len
+    }
+    han
+}
+
+priv fn start_chinese_polish(mut app: LiveRuntime, p: PendingTranscript, action: VoiceAction, now_ns: u64) -> bool
+    needs { hex_host.CleanupHost, hex_host.PasteHost }
+{
+    if !app.settings.labs.chinese_polish || !app.settings.cleanup_enabled ||
+       !(app.machine.phase is .Finalizing) || app.polish.pending is .Some { return false }
+    let VoiceAction.Dictate { text } = action else { return false }
+    if app.settings.labs.clipboard_phrase_enabled && labs_text_mentions_phrase(text, app.settings.labs_texts.clipboard_phrase_text) { return false }
+    if !polish_chinese_text(text, app.settings.model_lang) { return false }
+    let url = latch_dictation_target_url(mut app)
+    let name = live_target_app_name(app, app.machine.target_app)
+    let mode = live_dictation_mode_info(app.paste_picker, app.machine.target_app, name, url, app.settings.app_modes_enabled)
+    if !mode.cleanup_enabled || mode.style is .Verbatim { return false }
+    app.polish.warm(now_ns)
+    if !host_polish_submit(app.polish.handle, text) {
+        app.polish.close()
+        return false
+    }
+    // Retain raw history separately from the exact text we would have pasted.
+    let timeout = now_ns + 4_000 * NS_PER_MS
+    app.polish.pending = .Some(PendingPolish {
+        gen: app.machine.gen, started_ns: now_ns, deadline_ns: timeout,
+        original: PendingTranscript { raw: p.raw.clone(), text: text.clone(), duration_ms: p.duration_ms, emit_stop_cue: p.emit_stop_cue },
+    })
+    // ASR is done. Its timeout must not start a second decode while editing.
+    app.machine.finalize_deadline_ns = 0
+    true
+}
+
+priv fn poll_chinese_polish(mut app: LiveRuntime, tick: bool, now_ns: u64, mut cmds: Vec<Command>)
+    needs { hex_host.CleanupHost }
+{
+    let .Some(pc) = app.polish.pending else { return }
+    if !(app.machine.phase is .Finalizing) || pc.gen != app.machine.gen {
+        app.polish.close()
+        return
+    }
+    if !tick { return }
+    let expired = now_ns >= pc.deadline_ns || !app.settings.labs.chinese_polish || !app.settings.cleanup_enabled
+    let reply = if expired { Option<str>.Some("") } else { host_polish_poll(app.polish.handle) }
+    let .Some(result) = reply else { return }
+    let .Some(done) = Option.take(mut app.polish.pending) else { return }
+    app.hud.last_cleanup_ms = ((now_ns - done.started_ns) / NS_PER_MS).to_i64()
+    let text = if result.trim().is_empty() {
+        app.polish.close()
+        done.original.text.clone()
+    } else { result.clone() }
+    app.machine.commit_transcript(done.original, .Dictate { text: move text }, mut cmds)
+}

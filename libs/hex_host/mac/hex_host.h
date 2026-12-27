@@ -219,6 +219,10 @@ uint64_t hex_mac_cleanup_poll_v3(
     float *span, uint64_t span_cap
 );
 uint64_t hex_mac_cleanup_cancel_v3(uint64_t job_handle);
+uint64_t hex_mac_polish_open(void);
+uint64_t hex_mac_polish_submit(uint64_t handle, const uint8_t *text, uint64_t n);
+uint64_t hex_mac_polish_poll(uint64_t handle, uint8_t *out, uint64_t cap);
+uint64_t hex_mac_polish_close(uint64_t handle);
 uint64_t hex_mac_cleanup_warm_v3(void);
 uint64_t hex_mac_cleanup_close(uint64_t handle);
 uint64_t hex_mac_cleanup_last_error(uint8_t *out, uint64_t cap);

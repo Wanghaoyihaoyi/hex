@@ -58,7 +58,7 @@ priv fn la_save_bool(mut db: bsqlite.Database, key: str, val: bool) needs { std.
     save_setting_quiet(mut db, key, labs_bool_str(val))
 }
 
-/// Persists all 23 `labs_key_specs()` entries plus the 3 `LiveSettings` keys rendered in the
+/// Persists all `labs_key_specs()` entries plus the 3 `LiveSettings` keys rendered in the
 /// Labs tab (`spoken_symbols_enabled`, `stop_phrase_enabled`, `stop_phrase_text`) atomically so
 /// clicking Reset in the Labs UI restores every control shown on that page.
 priv fn la_persist_all_tx(mut db: bsqlite.Database, l: LabsSettings, t: LabsTexts, spoken_sym: bool, stop_en: bool, stop_txt: str) -> bool needs { std.sys.Fs } {
@@ -145,6 +145,10 @@ priv fn apply_labs_action(mut app: LiveRuntime, act: LabsAction, now_ns: u64, mu
         LabsAction.ToggleFillerWords => {
             app.settings.labs.filler_words_enabled = !app.settings.labs.filler_words_enabled
             la_save_bool(mut db, "filler_words_enabled", app.settings.labs.filler_words_enabled)
+        }
+        LabsAction.ToggleChinesePolish => {
+            app.settings.labs.chinese_polish = !app.settings.labs.chinese_polish
+            la_save_bool(mut db, "chinese_polish", app.settings.labs.chinese_polish)
         }
         LabsAction.ToggleTechWords => {
             app.settings.labs.tech_words_enabled = !app.settings.labs.tech_words_enabled

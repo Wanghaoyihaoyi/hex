@@ -103,6 +103,7 @@ priv struct LiveRuntime {
     models: WarmModelPool
     cleanup: Option<CleanupRuntime>
     cleanup_loader: CleanupLoader = CleanupLoader {}
+    polish: ChinesePolish = ChinesePolish {}
     pending_cleanup: Option<PendingCleanup> = Option<PendingCleanup>.None
     audio: AudioPipeline
     chunks: ChunkDecodeQueue
@@ -305,6 +306,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     defer {
         // Defers run LIFO: cancel any in-flight drop-transcribe ASR job before freeing the model.
         close_live_drop_transcribe(mut app)
+        app.polish.close()
         cancel_pending_cleanup(mut app)
         if app.cleanup is .Some(rt) { rt.close() }
         app.cleanup_loader.close()
@@ -323,6 +325,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         app.settings.live_words_available = false
     }
 
+    if app.settings.labs.chinese_polish && app.settings.cleanup_enabled { app.polish.warm(host_now_ns()) }
     let loop_st = LiveLoopState.new(mut app.panel)
     let last_t_ns = host_now_ns()
     let last_hk_active = false
@@ -563,6 +566,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         }
 
         drain_asr_events(mut app, now_ns, mut events, mut db)
+        app.polish.idle(app.settings.labs.chinese_polish && app.settings.cleanup_enabled, now_ns)
         poll_pending_cleanup(mut app, now_ns, mut events)
         step_live_meeting_for_app(mut app, asr, now_ns, mut db)
         tick_blood_meeting_capsule(mut app.meetings, !companion_is_light(app.history), now_ns)
