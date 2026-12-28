@@ -15,11 +15,11 @@ test "Qwen Live Words prefers the selected model over English, but never fakes n
 }
 
 test "Qwen rolling preview is bounded and follows the latest samples" {
-    assert qwen_draft_span(0, 6_399, 0) is .None
-    assert qwen_draft_span(0, 6_400, 0) is .Some(first) && first.start == 0 && first.end == 6_400
-    assert qwen_draft_span(6_400, 6_400, 0) is .None
-    assert qwen_draft_span(6_400, 2, 0) is .None
-    assert qwen_draft_span(150_000, 161_000, 0) is .Some(last) && last.start == 81_000 && last.end == 161_000
+    assert qwen_draft_span(0, 3_839, 0, 0, 0) is .None
+    assert qwen_draft_span(0, 3_840, 0, 0, 0) is .Some(first) && first.start == 0 && first.end == 3_840
+    assert qwen_draft_span(6_400, 6_400, 0, 0, 0) is .None
+    assert qwen_draft_span(6_400, 2, 0, 0, 0) is .None
+    assert qwen_draft_span(150_000, 161_000, 0, 0, 0) is .Some(last) && last.start == 81_000 && last.end == 161_000
 }
 
 test "Live Words replaces revised Chinese without spaces, supports a shorter suffix and clears" {
@@ -160,12 +160,12 @@ test "Qwen pause flushes an unsent syllable once even inside the rolling interva
     // The last 120 ms of speech missed the previous preview.
     let cursor: u64 = 16_000
     let voiced_end = cursor + 120 * 16
-    assert qwen_draft_span(cursor, voiced_end + 60 * 16, 60 * 16) is .None
+    assert qwen_draft_span(cursor, voiced_end + 60 * 16, 60 * 16, 0, 0) is .None
     let end = voiced_end + 80 * 16
-    assert qwen_draft_span(cursor, end, 80 * 16) is .Some(tail) && tail.end == end
-    assert qwen_draft_span(end, voiced_end + 160 * 16, 160 * 16) is .None
-    assert qwen_draft_span(end, voiced_end + 640 * 16, 640 * 16) is .None
-    assert qwen_draft_span(end, end + 400 * 16, 0) is .Some
+    assert qwen_draft_span(cursor, end, 80 * 16, 0, 0) is .Some(tail) && tail.end == end
+    assert qwen_draft_span(end, voiced_end + 160 * 16, 160 * 16, 0, 0) is .None
+    assert qwen_draft_span(end, voiced_end + 640 * 16, 640 * 16, 0, 0) is .None
+    assert qwen_draft_span(end, end + 400 * 16, 0, 0, 0) is .Some
 }
 
 test "Qwen rejected pause submission retries on fresh frames and stops after release" {
@@ -216,4 +216,45 @@ test "Qwen shows the trailing glyph inside the right rim during expansion and re
         cap.clear()
         assert !cap.pin_tail
     }
+}
+
+test "Qwen cadence adapts to decoder load without delaying a new phrase or final syllable" {
+    assert qwen_step(140_000) == 320 * 16 && qwen_step(220_000) == 400 * 16
+    assert qwen_step(330_000) == 480 * 16 && qwen_step(900_000) == 560 * 16
+    let m = DictationMachine.new(DictationConfig.default())
+    m.set_stream_mode(.DraftOnly)
+    let _ = m.step(.StartRequested { is_tap_mode: true, app_bundle: "test", t_ns: 1 })
+    let _ = m.step(.AudioLevel { peak: 0.1, rms: 0.1, speech: true, quiet: false, sample_count: 16_000, t_ns: 2 })
+    let _ = m.step(.AudioLevel { peak: 0.001, rms: 0.001, speech: false, quiet: true, sample_count: 16_000, t_ns: 3 })
+    let _ = m.step(.AudioLevel { peak: 0.1, rms: 0.1, speech: true, quiet: false, sample_count: 320, t_ns: 4 })
+    assert m.draft_resume == 32_000
+    assert qwen_draft_span(18_000, 32_320, 0, m.draft_resume, 500_000) is .None
+    assert qwen_draft_span(18_000, 35_840, 0, m.draft_resume, 500_000) is .Some(s) && s.start == 28_160
+    assert qwen_draft_span(35_840, 37_120, 1280, m.draft_resume, 500_000) is .None
+    assert qwen_draft_span(35_840, 37_440, 1280, m.draft_resume, 500_000) is .Some
+}
+
+test "Qwen yields an entire audio batch to release and cancellation" {
+    assert !qwen_release_pending([Event.Tick { t_ns: 1 }])
+    assert qwen_release_pending([Event.Tick { t_ns: 1 }, Event.StopRequested { t_ns: 2 }])
+    assert qwen_release_pending([Event.CancelRequested { t_ns: 2 }])
+}
+
+test "Qwen only skips a short monotone fade and retries a renewed syllable" {
+    let pcm: Vec<f32> = []
+    for rms in [0.12f32, 0.08f32, 0.04f32, 0.05f32] {
+        for i in 0..320 { pcm.push(if i % 2 == 0 { rms } else { -rms }) }
+    }
+    assert qwen_fading_tail(pcm.view_of(), 320, 960)
+    assert !qwen_fading_tail(pcm.view_of(), 320, 1280)
+    assert !qwen_fading_tail(pcm.view_of(), 320, 650)
+    assert !qwen_fading_tail(pcm.view_of(), 320, 1400)
+}
+
+test "Short Qwen script reversals hold only the ribbon and allow technical terms" {
+    assert qwen_hold_revision("麻烦。", "ม้าแฟนป่า", 16000, 8000)
+    assert !qwen_hold_revision("麻烦。", "ม้าแฟนป่า", 24000, 8000)
+    assert !qwen_hold_revision("麻烦。", "PR 42", 16000, 8000)
+    assert !qwen_hold_revision("麻烦。", "把窗户", 16000, 8000)
+    assert !qwen_hold_revision("", "ม้าแฟนป่า", 16000, 8000)
 }

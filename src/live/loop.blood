@@ -48,6 +48,7 @@ priv fn live_step_events_with(mut app: LiveRuntime, move events: Vec<Event>, mic
     needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Stdio }
 {
     let followups: Vec<Event> = []
+    app.machine.draft_releasing = app.models.windowed_draft() && qwen_release_pending(events.view_of())
     for ev in events {
         if ev is Event.StartRequested || ev is Event.CancelRequested { app.auto_submit.cancel() }
         if ev is Event.CancelRequested {

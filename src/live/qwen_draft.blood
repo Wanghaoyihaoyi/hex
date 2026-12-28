@@ -3,26 +3,66 @@
 namespace hex
 
 // All durations are on the 16 kHz capture clock. Keep five seconds of context.
-priv const QWEN_DRAFT_STEP: u64 = 400 * 16
+priv const QWEN_FIRST: u64 = 240 * 16
 priv const QWEN_DRAFT_WINDOW: u64 = 5_000 * 16
 priv const QWEN_PAUSE: u64 = 80 * 16
-priv const QWEN_RIGHT_CONTEXT: u64 = 40 * 16
 priv const QWEN_RETRY_LIMIT: u64 = 640 * 16
 
+// Audio levels can precede key-up in one poll. Do not start new GPU work
+// ahead of an authoritative offline job, including a cancel on that poll.
+priv fn qwen_release_pending(events: [Event]) -> bool {
+    for ev in events {
+        if ev is Event.StopRequested || ev is Event.CancelRequested { return true }
+    }
+    false
+}
+
 @budget(max_heap_allocs: 0)
-priv fn qwen_draft_span(cursor: u64, end: u64, quiet: u64) -> Option<AudioChunkSpan> {
-    if end <= cursor || quiet > end { return .None }
+priv fn qwen_step(decode_us: u64) -> u64 {
+    if decode_us >= 400_000 { return 560 * 16 }
+    if decode_us >= 300_000 { return 480 * 16 }
+    if decode_us >= 220_000 { return 400 * 16 }
+    320 * 16
+}
+
+@budget(max_heap_allocs: 0)
+priv fn qwen_draft_span(cursor: u64, end: u64, quiet: u64, resume: u64, decode_us: u64) -> Option<AudioChunkSpan> {
+    if end <= cursor || quiet > end || resume > end { return .None }
     if quiet >= QWEN_PAUSE {
-        // Even a short unsent suffix can contain the last syllable. A snapshot
-        // covering the pause already has enough context, so don't repeat it.
-        if cursor >= end - quiet + QWEN_RIGHT_CONTEXT { return .None }
-    } else if end - cursor < QWEN_DRAFT_STEP { return .None }
+        // Flush any unsent syllable once, but never decode just added silence.
+        if cursor >= end - quiet { return .None }
+    } else if cursor <= resume {
+        if end - resume < QWEN_FIRST { return .None }
+    } else if end - cursor < qwen_step(decode_us) { return .None }
     let start = if end > QWEN_DRAFT_WINDOW { end - QWEN_DRAFT_WINDOW } else { 0u64 }
+    // Leave attack context for soft consonants. Never trim the final recording.
+    if resume > start + 240 * 16 { start = resume - 240 * 16 }
     .Some(AudioChunkSpan { start, end })
 }
 
+// A short, steadily fading vowel after an already published snapshot need
+// not displace the next offline job. Any renewed attack gets a normal flush.
+priv fn qwen_fading_tail(pcm: [f32], cursor: u64, voiced_end: u64) -> bool {
+    let frame = 320u64
+    if cursor < frame || voiced_end <= cursor || voiced_end > pcm.len() || voiced_end - cursor > 120 * 16 { return false }
+    let rms = hex_dsp.measure_chunk(pcm[(cursor - frame)..cursor]).rms
+    if rms < 0.012f32 { return false }
+    let off = cursor
+    while off + frame <= voiced_end {
+        let next = hex_dsp.measure_chunk(pcm[off..(off + frame)]).rms
+        if next >= rms { return false }
+        rms = next
+        off += frame
+    }
+    off == voiced_end
+}
+
 priv fn feed_qwen_draft(asr: u64, mut m: DictationMachine, mut audio: AudioPipeline) needs { hex_host.AsrHost } {
-    let .Some(span) = qwen_draft_span(audio.stream_cursor, audio.captured_16k.len(), m.quiet_samples) else { return }
+    if m.draft_releasing { return }
+    let end = audio.captured_16k.len()
+    let .Some(span) = qwen_draft_span(audio.stream_cursor, end, m.quiet_samples, m.draft_resume, m.draft_decode_us) else { return }
+    if m.quiet_samples >= QWEN_PAUSE && audio.stream_cursor > m.draft_resume && !m.live_text.is_empty() &&
+       qwen_fading_tail(audio.captured_16k.view_of(), audio.stream_cursor, end - m.quiet_samples) { return }
     let pcm = audio.captured_16k.view_of()[span.start..span.end]
     if !audio_has_speech(pcm) { return }
     if host_asr_submit_draft_window(asr, m.gen, pcm) {
@@ -32,6 +72,22 @@ priv fn feed_qwen_draft(asr: u64, mut m: DictationMachine, mut audio: AudioPipel
         // 80 ms frame retries with fresh audio. Never queue behind a decode.
         m.draft_quiet_flushed = false
     }
+}
+
+// Auto-detection occasionally replaces a Han opening with a completely
+// different script on very short windows. Hold the ribbon for that revision
+// only. Latin terms, numbers, later windows and final ASR remain unrestricted.
+priv fn qwen_hold_revision(previous: str, next: str, cursor: u64, resume: u64) -> bool {
+    if cursor <= resume || cursor - resume >= 800 * 16 || previous.is_empty() || next.is_empty() { return false }
+    if !cleanup_is_cjk(std.text.scalar_at(previous, 0)) { return false }
+    let i: u64 = 0
+    while i < next.len() {
+        if std.text.is_ascii_alnum(next.byte(i)) || cleanup_is_cjk(std.text.scalar_at(next, i)) { return false }
+        let d = std.text.decode_char(next, i)
+        if d.len == 0 { return false }
+        i += d.len
+    }
+    true
 }
 
 /// A snapshot can correct earlier characters, shrink, or drop its left edge.

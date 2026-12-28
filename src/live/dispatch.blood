@@ -151,6 +151,7 @@ priv fn drain_asr_events_with(mut app: LiveRuntime, now_ns: u64, mut events: Vec
             HostAsrKind.StreamPartial => {
                 if ae.job_id != app.machine.gen || !app.machine.stream_started { continue }
                 app.hud.last_asr_ms = (ae.elapsed_us / 1000).to_i64()
+                if app.models.windowed_draft() { app.machine.draft_decode_us = ae.elapsed_us }
                 accept_partial(app, ae, now_ns, mut events)
             }
             HostAsrKind.StreamFinal => {
@@ -755,7 +756,15 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 if saved && app.history_open { refresh_history_state(mut app.history, mut db, app.settings.typing_wpm) }
                 audio_clear_capture(mut app.audio)
             }
-            Command.SetHud { mode, live_text } => apply_hud_update(mut app.hud, app.status, app.panel, mode, live_text)
+            Command.SetHud { mode, live_text } => {
+                if app.models.windowed_draft() && (mode is .Listening || mode is .Processing) &&
+                   qwen_hold_revision(app.hud.text, live_text, app.audio.stream_cursor, app.machine.draft_resume) {
+                    let held = app.hud.text.clone()
+                    apply_hud_update(mut app.hud, app.status, app.panel, mode, held)
+                } else {
+                    apply_hud_update(mut app.hud, app.status, app.panel, mode, live_text)
+                }
+            }
             Command.PlayCue { kind } => {
                 if kind is .Start {
                     app.cues = CaptureCues.start(app.settings.matcher, app.machine.is_tap_mode, now_ns)

@@ -179,6 +179,12 @@ pub fn AsrWorker.submit_offline_timed(w: AsrWorker, job_id: u64, pcm: [f32]) -> 
 /// Request a partial from a non-streaming backend, without opening a native stream.
 pub fn AsrWorker.submit_draft_window(w: AsrWorker, job_id: u64, pcm: [f32]) -> bool needs { std.sys.Clock } {
     if pcm.is_empty() || job_id == 0 { return false }
+    // Avoid copying and sanitizing a window only to discard it. The enqueue
+    // path checks again under the queue lock in case another producer won.
+    let busy = std.sync.Shared.with_mutex(w.state) { mut st =>
+        st.active_job_id != 0 || st.queue.pending_jobs() > 0
+    }
+    if busy { return false }
     enqueue_worker_job(w, .DraftWindow, job_id, pcm)
 }
 

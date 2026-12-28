@@ -130,6 +130,9 @@ pub struct DictationMachine {
     priv error_until_ns: u64 = 0
     priv waiting_offline: bool = false
     priv stream_started: bool = false
+    priv draft_resume: u64 = 0
+    priv draft_decode_us: u64 = 0
+    priv draft_releasing: bool = false
     /// True once a `DraftOnly` flush frame has been emitted after crossing `DRAFT_QUIET_FLUSH_SAMPLES`.
     priv draft_quiet_flushed: bool = false
     /// Contiguous quiet 16 kHz samples after voice, shared by tail credit and speculation.
@@ -428,6 +431,9 @@ pub fn DictationMachine.step_until_transcript(mut m: DictationMachine, ev: Event
             m.heard_signal = false
             m.max_peak = 0.0
             m.total_samples = 0
+            m.draft_resume = 0
+            m.draft_decode_us = 0
+            m.draft_releasing = false
             m.live_text = ""
             m.target_app = app_bundle.clone()
             cmds.push(.StartCapture { gen: m.gen, pre_roll_ms: m.cfg.pre_roll_ms })
@@ -529,6 +535,11 @@ pub fn DictationMachine.step_until_transcript(mut m: DictationMachine, ev: Event
             if peak > m.max_peak { m.max_peak = peak }
             if speech { m.heard_signal = true }
             if m.phase is .Recording {
+                // A new phrase after a sustained pause can preview independently.
+                // Keep the boundary on the capture clock (including pre-roll).
+                if m.cfg.draft_stream_only && m.quiet_samples >= 640 * 16 && (speech || !quiet) {
+                    m.draft_resume = previous_samples
+                }
                 if speech {
                     if m.speculative_in_flight || m.speculative_ready {
                         // Require 2 frames (40 ms) of real speech to invalidate an already-finished
