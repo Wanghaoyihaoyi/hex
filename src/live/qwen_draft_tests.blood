@@ -15,11 +15,11 @@ test "Qwen Live Words prefers the selected model over English, but never fakes n
 }
 
 test "Qwen rolling preview is bounded and follows the latest samples" {
-    assert qwen_draft_span(0, 10_239) is .None
-    assert qwen_draft_span(0, 10_240) is .Some(first) && first.start == 0 && first.end == 10_240
-    assert qwen_draft_span(10_240, 10_240) is .None
-    assert qwen_draft_span(10_240, 2) is .None
-    assert qwen_draft_span(150_000, 161_000) is .Some(last) && last.start == 81_000 && last.end == 161_000
+    assert qwen_draft_span(0, 6_399, 0) is .None
+    assert qwen_draft_span(0, 6_400, 0) is .Some(first) && first.start == 0 && first.end == 6_400
+    assert qwen_draft_span(6_400, 6_400, 0) is .None
+    assert qwen_draft_span(6_400, 2, 0) is .None
+    assert qwen_draft_span(150_000, 161_000, 0) is .Some(last) && last.start == 81_000 && last.end == 161_000
 }
 
 test "Live Words replaces revised Chinese without spaces, supports a shorter suffix and clears" {
@@ -56,6 +56,8 @@ test "Qwen live model: Chinese updates before release and matches an offline con
         pool.active_family = model_family_from_meta(read_gguf_model_meta(model), model)
         pool.active_streams = host_asr_get_caps(h).supports_streaming
         assert pool.windowed_draft()
+        let m = DictationMachine.new(DictationConfig.default())
+        m.gen = 1
         let audio = AudioPipeline.new()
         let cap = LiveCaptionState.new()
         let begin = host_now_ns()
@@ -67,7 +69,7 @@ test "Qwen live model: Chinese updates before release and matches an offline con
             while audio.captured_16k.len() < elapsed * 16 && audio.captured_16k.len() < pcm.len() {
                 audio.captured_16k.push(pcm[audio.captured_16k.len()])
             }
-            feed_qwen_draft(h, 1, mut audio)
+            feed_qwen_draft(h, mut m, mut audio)
             while host_asr_poll(h) is .Some(ev) {
                 assert ev.kind is .StreamPartial && ev.job_id == 1
                 if ev.text != cap.raw_flat {
@@ -151,5 +153,67 @@ test "Qwen HUD accepts only the current draft while held and never pastes it" {
             assert !(cmd is .FinishStream)
         }
         assert offline
+    }
+}
+
+test "Qwen pause flushes an unsent syllable once even inside the rolling interval" {
+    // The last 120 ms of speech missed the previous preview.
+    let cursor: u64 = 16_000
+    let voiced_end = cursor + 120 * 16
+    assert qwen_draft_span(cursor, voiced_end + 60 * 16, 60 * 16) is .None
+    let end = voiced_end + 80 * 16
+    assert qwen_draft_span(cursor, end, 80 * 16) is .Some(tail) && tail.end == end
+    assert qwen_draft_span(end, voiced_end + 160 * 16, 160 * 16) is .None
+    assert qwen_draft_span(end, voiced_end + 640 * 16, 640 * 16) is .None
+    assert qwen_draft_span(end, end + 400 * 16, 0) is .Some
+}
+
+test "Qwen rejected pause submission retries on fresh frames and stops after release" {
+    provide { hex_host.AsrHost } {
+        let m = DictationMachine.new(DictationConfig.default())
+        m.set_stream_mode(.DraftOnly)
+        let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "test", t_ns: 1 })
+        let audio = AudioPipeline.new()
+        for i in 0..6_400 {
+            audio.captured_16k.push(if i % 2 == 0 { 0.1f32 } else { -0.1f32 })
+        }
+        audio.stream_cursor = 5_120
+        let _ = m.step(.AudioLevel { peak: 0.1, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 400 * NS_PER_MS })
+        let retries: u64 = 0
+        for i in 1..12 {
+            for _ in 0..1_280 { audio.captured_16k.push(0.0f32) }
+            let now = (400 + i * 80) * NS_PER_MS
+            let cmds = m.step(.AudioLevel { peak: 0.001, rms: 0.001, speech: false, quiet: true, sample_count: 1_280, t_ns: now })
+            for cmd in cmds {
+                if cmd is .FeedStream {
+                    retries += 1
+                    feed_qwen_draft(0, mut m, mut audio)
+                    assert audio.stream_cursor == 5_120
+                }
+            }
+        }
+        assert retries == 8 && m.draft_quiet_flushed
+        let _ = m.step(.StopRequested { t_ns: 1_300 * NS_PER_MS })
+        let cmds = m.step(.AudioLevel { peak: 0.1, rms: 0.1, speech: true, quiet: false, sample_count: 1_280, t_ns: 1_320 * NS_PER_MS })
+        for cmd in cmds { assert !(cmd is .FeedStream) }
+    }
+}
+
+test "Qwen shows the trailing glyph inside the right rim during expansion and revision" {
+    provide { ui.WindowHost } {
+        let cap = LiveCaptionState.new()
+        let toast = ui.Rect.new(0.0, 0.0, 320.0, 38.0)
+        cap.set_snapshot(0, "请帮我点一杯")
+        let _ = cap.step(0.016, 320.0)
+        cap.set_snapshot(0, "请帮我点一杯不加糖的热咖啡")
+        assert cap.conveyor_w.x < cap.total_w
+        let last = cap.words.len() - 1
+        let right = live_word_render_x(cap, last, toast, 18.0) + cap.words[last].w
+        assert right > 301.99 && right < 302.01
+        cap.set_snapshot(0, "热咖啡")
+        let short = live_word_render_x(cap, 0, toast, 18.0) + cap.words[0].w
+        assert short > 301.99 && short < 302.01
+        cap.clear()
+        assert !cap.pin_tail
     }
 }

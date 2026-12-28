@@ -647,7 +647,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
             }
             Command.FeedStream { gen } => {
                 if app.models.windowed_draft() {
-                    feed_qwen_draft(stream_asr, gen, mut app.audio)
+                    feed_qwen_draft(stream_asr, mut app.machine, mut app.audio)
                 } else if stream_asr != 0 && !feed_unsent_audio(stream_asr, gen, mut app.audio) {
                     followups.push(Event.StreamFinished { gen, text: "", ok: false, t_ns: now_ns })
                 }

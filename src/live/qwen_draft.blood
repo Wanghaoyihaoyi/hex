@@ -2,23 +2,35 @@
 /// intact for pause sealing and release. Only the preview uses a rolling window.
 namespace hex
 
-priv const QWEN_DRAFT_STEP: u64 = 10_240
-priv const QWEN_DRAFT_WINDOW: u64 = 80_000
+// All durations are on the 16 kHz capture clock. Keep five seconds of context.
+priv const QWEN_DRAFT_STEP: u64 = 400 * 16
+priv const QWEN_DRAFT_WINDOW: u64 = 5_000 * 16
+priv const QWEN_PAUSE: u64 = 80 * 16
+priv const QWEN_RIGHT_CONTEXT: u64 = 40 * 16
+priv const QWEN_RETRY_LIMIT: u64 = 640 * 16
 
 @budget(max_heap_allocs: 0)
-priv fn qwen_draft_span(cursor: u64, end: u64) -> Option<AudioChunkSpan> {
-    if end <= cursor || end - cursor < QWEN_DRAFT_STEP { return .None }
+priv fn qwen_draft_span(cursor: u64, end: u64, quiet: u64) -> Option<AudioChunkSpan> {
+    if end <= cursor || quiet > end { return .None }
+    if quiet >= QWEN_PAUSE {
+        // Even a short unsent suffix can contain the last syllable. A snapshot
+        // covering the pause already has enough context, so don't repeat it.
+        if cursor >= end - quiet + QWEN_RIGHT_CONTEXT { return .None }
+    } else if end - cursor < QWEN_DRAFT_STEP { return .None }
     let start = if end > QWEN_DRAFT_WINDOW { end - QWEN_DRAFT_WINDOW } else { 0u64 }
     .Some(AudioChunkSpan { start, end })
 }
 
-priv fn feed_qwen_draft(asr: u64, gen: u64, mut audio: AudioPipeline) needs { hex_host.AsrHost } {
-    let .Some(span) = qwen_draft_span(audio.stream_cursor, audio.captured_16k.len()) else { return }
-    // Advance even on a busy worker so we do not resubmit a large buffer every frame.
-    audio.stream_cursor = span.end
+priv fn feed_qwen_draft(asr: u64, mut m: DictationMachine, mut audio: AudioPipeline) needs { hex_host.AsrHost } {
+    let .Some(span) = qwen_draft_span(audio.stream_cursor, audio.captured_16k.len(), m.quiet_samples) else { return }
     let pcm = audio.captured_16k.view_of()[span.start..span.end]
-    if audio_has_speech(pcm) {
-        let _ = host_asr_submit_draft_window(asr, gen, pcm)
+    if !audio_has_speech(pcm) { return }
+    if host_asr_submit_draft_window(asr, m.gen, pcm) {
+        audio.stream_cursor = span.end
+    } else if m.quiet_samples < QWEN_RETRY_LIMIT {
+        // Re-arm the one-shot quiet feed if the worker is busy. The next
+        // 80 ms frame retries with fresh audio. Never queue behind a decode.
+        m.draft_quiet_flushed = false
     }
 }
 
@@ -49,6 +61,7 @@ pub fn LiveCaptionState.set_snapshot(mut st: LiveCaptionState, panel_handle: u64
         start = end
     }
     relayout_live_words(mut words, 0.0, 0, mut st.total_w)
+    st.pin_tail = true
     st.words = move words
     st.raw_flat = move flat
 }

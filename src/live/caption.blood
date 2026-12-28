@@ -80,6 +80,7 @@ pub struct LiveCaptionState {
     priv capsule_w: f32 = LIVE_CAP_MIN_W
     priv scroll_x: f32 = 0.0
     priv seeded: bool = false
+    priv pin_tail: bool = false
 }
 
 pub fn LiveCaptionState.new() -> LiveCaptionState {
@@ -94,6 +95,7 @@ pub fn LiveCaptionState.clear(mut st: LiveCaptionState) {
     st.capsule_w = LIVE_CAP_MIN_W
     st.scroll_x = 0.0
     st.seeded = false
+    st.pin_tail = false
 }
 
 @budget(max_heap_allocs: 0)
@@ -188,6 +190,7 @@ priv fn relayout_live_words(mut words: Vec<LiveWord>, space_w: f32, prev_len: u6
 /// the clean tokens to merge (empty when nothing changed or a partial momentarily shrank, since
 /// already-displayed words are never dropped).
 priv fn live_merge_tokens(mut st: LiveCaptionState, text: str) -> Vec<str> {
+    st.pin_tail = false
     let none: Vec<str> = []
     let flat = flatten_single_line(text)
     if flat == st.raw_flat { return none }
@@ -476,7 +479,9 @@ priv fn draw_live_caption_ribbon_lens(
 priv fn live_word_render_x(cap: LiveCaptionState, i: u64, toast_r: ui.Rect, pad_right: f32) -> f32 {
     let wd = cap.words[i]
     let right_rest = toast_r.x + toast_r.w - pad_right
-    let ribbon_origin = right_rest - cap.conveyor_w.x
+    // A replacement snapshot is already complete. Keep its newest character
+    // inside the right rim even while the capsule is still expanding.
+    let ribbon_origin = right_rest - (if cap.pin_tail { cap.total_w } else { cap.conveyor_w.x })
     let rem = 1.0 - hex_dsp.f32_clamp(wd.ingress_t, 0.0, 1.0)
     let rem2 = rem * rem
     let slide_dist = pad_right + LIVE_CAP_INGRESS_EXTRA_PT
