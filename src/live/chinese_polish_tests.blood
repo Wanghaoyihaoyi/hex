@@ -7,6 +7,8 @@ test "Chinese polish is opt-in and only accepts bounded, single-line Chinese" {
     assert !polish_chinese_text("明天开会", "ja")
     assert !polish_chinese_text("日本語です", "auto")
     assert !polish_chinese_text("Hello world.", "auto")
+    assert !polish_chinese_text("好的。", "auto") && !polish_chinese_text("谢谢。", "zh")
+    assert polish_chinese_text("好的好的。", "zh") && polish_chinese_text("谢谢", "auto")
     assert !polish_chinese_text("你好\n第二段", "zh")
     let long = "你好"
     for _ in 0..10 { long = "${long}${long}" }
@@ -69,11 +71,15 @@ test "Chinese polish with MLX waits for a final and pastes only the edited text"
         polish_test_release(mut app)
         let pb = pb_memory("before")
         let raw = "我们我们今天先不发布这个版本然后明天再看看。"
+        app.models = WarmModelPool.new(99, "Qwen3-ASR-0.6B-Q8_0.gguf", .Auto, "auto")
+        app.settings.live_preview = true
+        app.hud.text = "我们我们今天"
         app.hud.last_raw_asr = raw.clone()
         let t = host_now_ns()
         app.hud.release_ns = t
         live_step_events_with(mut app, [.OfflineFinished { gen: 1, text: raw.clone(), ok: true, t_ns: t }], .Authorized, t, mut db, mut pb)
         assert app.polish.pending is .Some && pb.mem.pastes.is_empty()
+        assert app.hud.text == raw
         while app.polish.pending is .Some && host_now_ns() < t + 5000 * NS_PER_MS {
             host_sleep_ms(5)
             let now = host_now_ns()

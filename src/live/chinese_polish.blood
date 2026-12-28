@@ -34,6 +34,8 @@ pub fn ChinesePolish.idle(mut s: ChinesePolish, enabled: bool, now_ns: u64) need
 
 priv fn polish_chinese_text(text: str, lang: str) -> bool {
     if text.is_empty() || text.len() > 1024 || text.contains("\n") || text.contains("\r") { return false }
+    // Exact, already punctuated acknowledgements need no model round trip.
+    if text == "好的。" || text == "谢谢。" || text == "收到。" || text == "明白了。" { return false }
     let l = std.text.lower(lang)
     if !l.is_empty() && l != "auto" && l != "zh" && !l.starts_with("zh-") && !l.starts_with("zh_") { return false }
     let han = false
@@ -67,6 +69,12 @@ priv fn start_chinese_polish(mut app: LiveRuntime, p: PendingTranscript, action:
     if !host_polish_submit(app.polish.handle, text) {
         app.polish.close()
         return false
+    }
+    // During processing show the authoritative ASR result, never paste it
+    // early. The rolling preview can be a whole syllable behind at release.
+    if app.settings.live_preview && app.models.active_handle != 0 &&
+       !app.models.active_streams && app.models.active_family is .Qwen3 {
+        app.hud.text = text.clone()
     }
     // Retain raw history separately from the exact text we would have pasted.
     let timeout = now_ns + 4_000 * NS_PER_MS

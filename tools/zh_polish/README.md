@@ -21,6 +21,7 @@ Turn on **Labs → Chinese AI polish · 中文润色**. Leave cleanup enabled. U
 ## Behavior and limits
 
 - Each enabled instance has its own child process. It exchanges single lines over an inherited socket pair. The worker loads a local checkpoint with Hugging Face offline mode enabled. No HTTP server, API key or remote fallback is involved.
+- The worker precomputes only the fixed chat prefix. Each dictation runs with a private copy of that cache. The four complete acknowledgements 好的。谢谢。收到。明白了。 pass through directly. During editing, Qwen Live Words displays the completed ASR text. Only the accepted result or fallback is pasted.
 - The editor targets punctuation, repeated words and fillers. It rejects substitutions, new words, changes to English tokens and digits, and most deletions. Read important messages before sending. Auto language detection uses Han characters and can mistake an all-kanji phrase for Chinese.
 - The normal text is used for unsupported languages, verbatim or cleanup-disabled modes, multiline dictation, more than 320 characters or 1024 UTF-8 bytes, missing dependencies, invalid responses and timeouts (four seconds, including any remaining cold start). A cancellation discards the request and the worker.
 - Test the guard with `python3 -B tools/zh_polish/test_worker.py`. After installing the dev helper, run `BLOOD_HEX_TEST_ZH_POLISH=1 ./scripts/store.sh test --show-output src/live/chinese_polish_tests.blood` for an opt-in real-model check with an in-memory clipboard. All examples are synthetic.

@@ -10,6 +10,12 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(safe_edit(" 嗯我看一下 GitHub ", "我看一下 GitHub。"), " 我看一下 GitHub。 ")
         self.assertEqual(safe_edit("好啊我来吧。", "好，我来吧"), "好，我来吧。")
 
+    def test_new_chinese_separators(self):
+        self.assertEqual(safe_edit("开会请准时。", "开会, 请准时。"), "开会，请准时。")
+        self.assertEqual(safe_edit("看 PR，先别合并。", "看 PR, 先别合并。"), "看 PR，先别合并。")
+        self.assertEqual(safe_edit("你好,世界", "你好,世界"), "你好,世界")
+        self.assertEqual(safe_edit("总数1200", "总数1,200"), "总数1200")
+
     def test_protect_content(self):
         for source, bad in [
             ("明天3点开会", "明天三点开会。"),
